@@ -1,7 +1,20 @@
-import React, { useState } from "react";
+import React, { useState, useEffect } from "react";
 import * as XLSX from "xlsx";
 
 type AnyRow = Record<string, any>;
+
+const DATE_COL = "Дата";
+const NAME_COL = "Документ"; // якщо в тебе "Назва" — поміняй тут
+const CREDIT_COL = "Кредит";
+const DEBET_COL = "Дебет";
+
+type NormalizedRow = {
+  date: string;
+  name: string;
+  amount: number;
+  source: "credit" | "debet";
+  original: AnyRow;
+};
 
 function cellMatches(cell: any, target: string) {
   const s = String(cell ?? "")
@@ -11,10 +24,42 @@ function cellMatches(cell: any, target: string) {
   return s.includes(target.toLowerCase());
 }
 
+function normalizeDate(value: any): string {
+  if (value instanceof Date) {
+    return value.toISOString().slice(0, 10);
+  }
+  if (typeof value === "number") {
+    const date = XLSX.SSF.parse_date_code(value);
+    if (!date) return String(value);
+    const yyyy = date.y;
+    const mm = String(date.m).padStart(2, "0");
+    const dd = String(date.d).padStart(2, "0");
+    return `${yyyy}-${mm}-${dd}`;
+  }
+  return String(value ?? "").trim();
+}
+
+function normalizeAmount(value: any): number {
+  if (typeof value === "number") return value;
+  if (typeof value === "string") {
+    const normalized = value.replace(/\s/g, "").replace(",", ".");
+    const num = parseFloat(normalized);
+    return isNaN(num) ? 0 : num;
+  }
+  return 0;
+}
+
+function makeKey(row: NormalizedRow): string {
+  const amount = Math.round(row.amount * 100) / 100;
+  return `${row.date}||${amount}`;
+}
+
 const App: React.FC = () => {
   const [debet, setDebet] = useState<AnyRow[]>();
   const [credit, setCredit] = useState<AnyRow[]>();
   const [error, setError] = useState<string | null>(null);
+
+  const [uniqueRows, setUniqueRows] = useState<NormalizedRow[]>([]);
 
   const getFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -43,48 +88,35 @@ const App: React.FC = () => {
         row.some((cell) => cellMatches(cell, "сальдо кінцеве"))
       );
 
-      let dbg = `Всього рядків у файлі: ${aoa.length}\n`;
-      dbg += `startIndex (рядок з "Дата"): ${startIndex}\n`;
-      dbg += `endIndex (рядок з "Сальдо кінцеве"): ${endIndex}\n`;
-
-      // Якщо "Дата" не знайдено — пробуємо ще раз по першому стовпчику
+      // Якщо "Дата" не знайдено — пробуємо ще раз по першій колонці
       if (startIndex === -1) {
-        const altStart = aoa.findIndex(
-          (row) => cellMatches(row[0], "дата") // припущення, що в першій колонці
-        );
-        dbg += `altStartIndex по першій колонці: ${altStart}\n`;
+        const altStart = aoa.findIndex((row) => cellMatches(row[0], "дата"));
         startIndex = altStart;
       }
 
       // Якщо не знайшли кінець — беремо до кінця таблиці
       if (endIndex === -1) {
         endIndex = aoa.length;
-        dbg += "endIndex не знайдено, використовую до кінця файлу.\n";
       }
 
-      // Якщо щось зовсім не так
       if (startIndex === -1 || endIndex <= startIndex) {
         setError(
           'Не вдалось коректно знайти блок між "Дата" і "Сальдо кінцеве".'
         );
-
         return;
       }
 
+      // тут ти вже зрізав як хотів
       const headerRow = aoa[startIndex].slice(0, 6);
       const dataRows = aoa.slice(startIndex + 2, endIndex - 1);
 
       console.log("Header Row:", headerRow);
-
-      dbg += `headerRow (#${startIndex}): ${JSON.stringify(headerRow)}\n`;
-      dbg += `Кількість рядків у вирізаному блоці: ${dataRows.length}\n`;
 
       const jsonRows: AnyRow[] = dataRows.map((row) => {
         const obj: AnyRow = {};
         headerRow.forEach((headerCell, colIndex) => {
           const header = String(headerCell || "").trim();
           if (!header) return;
-
           obj[header] = row[colIndex];
         });
         return obj;
@@ -97,6 +129,74 @@ const App: React.FC = () => {
     }
   };
 
+  // нормалізація в єдину структуру
+  function normalizeRows(
+    rows: AnyRow[] | undefined,
+    source: "credit" | "debet"
+  ): NormalizedRow[] {
+    if (!rows) return [];
+
+    const amountCol = source === "credit" ? CREDIT_COL : DEBET_COL;
+
+    return (
+      rows
+        .map((r) => {
+          const dateRaw = r[DATE_COL];
+          const nameRaw = r[NAME_COL];
+          const amountRaw = r[amountCol];
+
+          const date = normalizeDate(dateRaw);
+          const name = String(nameRaw ?? "").trim();
+          const amount = normalizeAmount(amountRaw);
+
+          return {
+            date,
+            name,
+            amount,
+            source,
+            original: r,
+          };
+        })
+        // відфільтруємо пусті / нульові рядки
+        .filter((r) => r.date && r.amount !== 0)
+    );
+  }
+
+  // коли завантажені обидва файли – рахуємо унікальні
+  useEffect(() => {
+    if (!credit || !debet) {
+      setUniqueRows([]);
+      return;
+    }
+
+    const creditNorm = normalizeRows(credit, "credit");
+    const debetNorm = normalizeRows(debet, "debet");
+
+    const creditKeys = new Set(creditNorm.map(makeKey));
+    const debetKeys = new Set(debetNorm.map(makeKey));
+
+    const uniqueCredit = creditNorm.filter((r) => !debetKeys.has(makeKey(r)));
+    const uniqueDebet = debetNorm.filter((r) => !creditKeys.has(makeKey(r)));
+
+    setUniqueRows([...uniqueCredit, ...uniqueDebet]);
+  }, [credit, debet]);
+
+  const handleExport = () => {
+    if (!uniqueRows.length) return;
+
+    const exportRows = uniqueRows.map((r) => ({
+      [DATE_COL]: r.date,
+      [NAME_COL]: r.name,
+      Сума: r.amount,
+      Джерело: r.source === "credit" ? "Прихід (Кредит)" : "Розхід (Дебет)",
+    }));
+
+    const ws = XLSX.utils.json_to_sheet(exportRows);
+    const wb = XLSX.utils.book_new();
+    XLSX.utils.book_append_sheet(wb, ws, "Унікальні");
+    XLSX.writeFile(wb, "result.xlsx");
+  };
+
   return (
     <div
       style={{
@@ -106,7 +206,7 @@ const App: React.FC = () => {
         fontFamily: "sans-serif",
       }}
     >
-      <h2>Завантажте Excel файл (.xls або .xlsx)</h2>
+      <h2>Порівняння приходу / розходу</h2>
       <div
         style={{
           display: "flex",
@@ -116,7 +216,7 @@ const App: React.FC = () => {
         }}
       >
         <label>
-          Прихід{" "}
+          Прихід (файл з Кредит){" "}
           <input
             type="file"
             accept=".xls,.xlsx"
@@ -124,7 +224,7 @@ const App: React.FC = () => {
           />
         </label>
         <label>
-          Розхід{" "}
+          Розхід (файл з Дебет){" "}
           <input
             type="file"
             accept=".xls,.xlsx"
@@ -134,6 +234,64 @@ const App: React.FC = () => {
       </div>
 
       {error && <p style={{ color: "red" }}>{error}</p>}
+
+      {uniqueRows.length > 0 && (
+        <>
+          <div style={{ marginBottom: 8 }}>
+            <strong>Унікальних записів:</strong> {uniqueRows.length}
+          </div>
+          <button onClick={handleExport} style={{ marginBottom: 16 }}>
+            Експортувати result.xlsx
+          </button>
+
+          <table
+            style={{
+              width: "100%",
+              borderCollapse: "collapse",
+              fontSize: 13,
+            }}
+          >
+            <thead>
+              <tr>
+                <th style={{ border: "1px solid #ccc", padding: 4 }}>Дата</th>
+                <th style={{ border: "1px solid #ccc", padding: 4 }}>Назва</th>
+                <th style={{ border: "1px solid #ccc", padding: 4 }}>Сума</th>
+                <th style={{ border: "1px solid #ccc", padding: 4 }}>
+                  Джерело
+                </th>
+              </tr>
+            </thead>
+            <tbody>
+              {uniqueRows.map((row, idx) => (
+                <tr key={idx}>
+                  <td style={{ border: "1px solid #eee", padding: 4 }}>
+                    {row.date}
+                  </td>
+                  <td style={{ border: "1px solid #eee", padding: 4 }}>
+                    {row.name}
+                  </td>
+                  <td style={{ border: "1px solid #eee", padding: 4 }}>
+                    {row.amount}
+                  </td>
+                  <td style={{ border: "1px solid #eee", padding: 4 }}>
+                    {row.source === "credit"
+                      ? "Прихід (Кредит)"
+                      : "Розхід (Дебет)"}
+                  </td>
+                </tr>
+              ))}
+            </tbody>
+          </table>
+        </>
+      )}
+
+      {(!credit || !debet) && !error && (
+        <p>Завантаж обидва файли, щоб побачити унікальні суми.</p>
+      )}
+
+      {credit && debet && uniqueRows.length === 0 && !error && (
+        <p>Усі суми по датах взаємно покриті, унікальних записів нема.</p>
+      )}
     </div>
   );
 };
