@@ -59,7 +59,8 @@ const App: React.FC = () => {
   const [credit, setCredit] = useState<AnyRow[]>();
   const [error, setError] = useState<string | null>(null);
 
-  const [uniqueRows, setUniqueRows] = useState<NormalizedRow[]>([]);
+  const [uniqueCredit, setUniqueCredit] = useState<NormalizedRow[]>([]);
+  const [uniqueDebet, setUniqueDebet] = useState<NormalizedRow[]>([]);
 
   const getFile = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
@@ -138,34 +139,31 @@ const App: React.FC = () => {
 
     const amountCol = source === "credit" ? CREDIT_COL : DEBET_COL;
 
-    return (
-      rows
-        .map((r) => {
-          const dateRaw = r[DATE_COL];
-          const nameRaw = r[NAME_COL];
-          const amountRaw = r[amountCol];
+    return rows
+      .map((r) => {
+        const dateRaw = r[DATE_COL];
+        const nameRaw = r[NAME_COL];
+        const amountRaw = r[amountCol];
 
-          const date = normalizeDate(dateRaw);
-          const name = String(nameRaw ?? "").trim();
-          const amount = normalizeAmount(amountRaw);
+        const date = normalizeDate(dateRaw);
+        const name = String(nameRaw ?? "").trim();
+        const amount = normalizeAmount(amountRaw);
 
-          return {
-            date,
-            name,
-            amount,
-            source,
-            original: r,
-          };
-        })
-        // відфільтруємо пусті / нульові рядки
-        .filter((r) => r.date)
-    );
+        return {
+          date,
+          name,
+          amount,
+          source,
+          original: r,
+        };
+      })
+      .filter((r) => r.date);
   }
 
-  // коли завантажені обидва файли – рахуємо унікальні
   useEffect(() => {
     if (!credit || !debet) {
-      setUniqueRows([]);
+      setUniqueCredit([]);
+      setUniqueDebet([]);
       return;
     }
 
@@ -175,28 +173,46 @@ const App: React.FC = () => {
     const creditKeys = new Set(creditNorm.map(makeKey));
     const debetKeys = new Set(debetNorm.map(makeKey));
 
-    const uniqueCredit = creditNorm.filter((r) => !debetKeys.has(makeKey(r)));
-    const uniqueDebet = debetNorm.filter((r) => !creditKeys.has(makeKey(r)));
+    const onlyCredit = creditNorm.filter((r) => !debetKeys.has(makeKey(r)));
+    const onlyDebet = debetNorm.filter((r) => !creditKeys.has(makeKey(r)));
 
-    setUniqueRows([...uniqueCredit, ...uniqueDebet]);
+    setUniqueCredit(onlyCredit);
+    setUniqueDebet(onlyDebet);
   }, [credit, debet]);
 
   const handleExport = () => {
-    if (!uniqueRows.length) return;
+    if (!uniqueCredit.length && !uniqueDebet.length) return;
 
-    const exportRows = uniqueRows.map((r) => ({
+    const exportCredit = uniqueCredit.map((r) => ({
       [DATE_COL]: r.date,
       [NAME_COL]: r.name,
       Сума: r.amount,
-      Джерело:
-        r.source === "credit" ? "Надходження (Кредит)" : "Реалізація (Дебет)",
+      Джерело: "Надходження (Кредит)",
     }));
 
-    const ws = XLSX.utils.json_to_sheet(exportRows);
+    const exportDebet = uniqueDebet.map((r) => ({
+      [DATE_COL]: r.date,
+      [NAME_COL]: r.name,
+      Сума: r.amount,
+      Джерело: "Реалізація (Дебет)",
+    }));
+
     const wb = XLSX.utils.book_new();
-    XLSX.utils.book_append_sheet(wb, ws, "Унікальні");
+
+    if (exportCredit.length) {
+      const wsCredit = XLSX.utils.json_to_sheet(exportCredit);
+      XLSX.utils.book_append_sheet(wb, wsCredit, "Надходження");
+    }
+
+    if (exportDebet.length) {
+      const wsDebet = XLSX.utils.json_to_sheet(exportDebet);
+      XLSX.utils.book_append_sheet(wb, wsDebet, "Реалізація");
+    }
+
     XLSX.writeFile(wb, "result.xlsx");
   };
+
+  const totalUnique = uniqueCredit.length + uniqueDebet.length;
 
   return (
     <div
@@ -236,53 +252,104 @@ const App: React.FC = () => {
 
       {error && <p style={{ color: "red" }}>{error}</p>}
 
-      {uniqueRows.length > 0 && (
+      {totalUnique > 0 && (
         <>
           <div style={{ marginBottom: 8 }}>
-            <strong>Унікальних записів:</strong> {uniqueRows.length}
+            <strong>Унікальних записів загалом:</strong> {totalUnique}
+            <br />
+            <span>
+              З них надходжень: <b>{uniqueCredit.length}</b>, реалізацій:{" "}
+              <b>{uniqueDebet.length}</b>
+            </span>
           </div>
           <button onClick={handleExport} style={{ marginBottom: 16 }}>
-            Експортувати result.xlsx
+            Експортувати result.xlsx (2 таблиці)
           </button>
 
-          <table
-            style={{
-              width: "100%",
-              borderCollapse: "collapse",
-              fontSize: 13,
-            }}
-          >
-            <thead>
-              <tr>
-                <th style={{ border: "1px solid #ccc", padding: 4 }}>Дата</th>
-                <th style={{ border: "1px solid #ccc", padding: 4 }}>Назва</th>
-                <th style={{ border: "1px solid #ccc", padding: 4 }}>Сума</th>
-                <th style={{ border: "1px solid #ccc", padding: 4 }}>
-                  Джерело
-                </th>
-              </tr>
-            </thead>
-            <tbody>
-              {uniqueRows.map((row, idx) => (
-                <tr key={idx}>
-                  <td style={{ border: "1px solid #eee", padding: 4 }}>
-                    {row.date}
-                  </td>
-                  <td style={{ border: "1px solid #eee", padding: 4 }}>
-                    {row.name}
-                  </td>
-                  <td style={{ border: "1px solid #eee", padding: 4 }}>
-                    {row.amount}
-                  </td>
-                  <td style={{ border: "1px solid #eee", padding: 4 }}>
-                    {row.source === "credit"
-                      ? "Надходження (Кредит)"
-                      : "Реалізація (Дебет)"}
-                  </td>
-                </tr>
-              ))}
-            </tbody>
-          </table>
+          {uniqueCredit.length > 0 && (
+            <>
+              <h3>Надходження (унікальні Кредит)</h3>
+              <table
+                style={{
+                  width: "100%",
+                  borderCollapse: "collapse",
+                  fontSize: 13,
+                  marginBottom: 24,
+                }}
+              >
+                <thead>
+                  <tr>
+                    <th style={{ border: "1px solid #ccc", padding: 4 }}>
+                      Дата
+                    </th>
+                    <th style={{ border: "1px solid #ccc", padding: 4 }}>
+                      Документ
+                    </th>
+                    <th style={{ border: "1px solid #ccc", padding: 4 }}>
+                      Сума
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {uniqueCredit.map((row, idx) => (
+                    <tr key={idx}>
+                      <td style={{ border: "1px solid #eee", padding: 4 }}>
+                        {row.date}
+                      </td>
+                      <td style={{ border: "1px solid #eee", padding: 4 }}>
+                        {row.name}
+                      </td>
+                      <td style={{ border: "1px solid #eee", padding: 4 }}>
+                        {row.amount}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
+
+          {uniqueDebet.length > 0 && (
+            <>
+              <h3>Реалізація (унікальні Дебет)</h3>
+              <table
+                style={{
+                  width: "100%",
+                  borderCollapse: "collapse",
+                  fontSize: 13,
+                }}
+              >
+                <thead>
+                  <tr>
+                    <th style={{ border: "1px solid #ccc", padding: 4 }}>
+                      Дата
+                    </th>
+                    <th style={{ border: "1px solid #ccc", padding: 4 }}>
+                      Документ
+                    </th>
+                    <th style={{ border: "1px solid #ccc", padding: 4 }}>
+                      Сума
+                    </th>
+                  </tr>
+                </thead>
+                <tbody>
+                  {uniqueDebet.map((row, idx) => (
+                    <tr key={idx}>
+                      <td style={{ border: "1px solid " + "#eee", padding: 4 }}>
+                        {row.date}
+                      </td>
+                      <td style={{ border: "1px solid #eee", padding: 4 }}>
+                        {row.name}
+                      </td>
+                      <td style={{ border: "1px solid #eee", padding: 4 }}>
+                        {row.amount}
+                      </td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </>
+          )}
         </>
       )}
 
@@ -290,7 +357,7 @@ const App: React.FC = () => {
         <p>Завантаж обидва файли, щоб побачити унікальні суми.</p>
       )}
 
-      {credit && debet && uniqueRows.length === 0 && !error && (
+      {credit && debet && totalUnique === 0 && !error && (
         <p>Усі суми по датах взаємно покриті, унікальних записів нема.</p>
       )}
     </div>
