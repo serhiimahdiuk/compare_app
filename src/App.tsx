@@ -4,7 +4,7 @@ import * as XLSX from "xlsx";
 type AnyRow = Record<string, any>;
 
 const DATE_COL = "Дата";
-const NAME_COL = "Документ"; // якщо в тебе "Назва" — поміняй тут
+const NAME_COL = "Документ";
 const CREDIT_COL = "Кредит";
 const DEBET_COL = "Дебет";
 
@@ -158,7 +158,7 @@ const App: React.FC = () => {
           };
         })
         // відфільтруємо пусті / нульові рядки
-        .filter((r) => r.date && r.amount !== 0)
+        .filter((r) => r.date)
     );
   }
 
@@ -188,7 +188,8 @@ const App: React.FC = () => {
       [DATE_COL]: r.date,
       [NAME_COL]: r.name,
       Сума: r.amount,
-      Джерело: r.source === "credit" ? "Прихід (Кредит)" : "Розхід (Дебет)",
+      Джерело:
+        r.source === "credit" ? "Надходження (Кредит)" : "Реалізація (Дебет)",
     }));
 
     const ws = XLSX.utils.json_to_sheet(exportRows);
@@ -275,8 +276,8 @@ const App: React.FC = () => {
                   </td>
                   <td style={{ border: "1px solid #eee", padding: 4 }}>
                     {row.source === "credit"
-                      ? "Прихід (Кредит)"
-                      : "Розхід (Дебет)"}
+                      ? "Надходження (Кредит)"
+                      : "Реалізація (Дебет)"}
                   </td>
                 </tr>
               ))}
