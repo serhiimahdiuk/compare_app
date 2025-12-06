@@ -108,7 +108,7 @@ const App: React.FC = () => {
       }
 
       // тут ти вже зрізав як хотів
-      const headerRow = aoa[startIndex].slice(0, 6);
+      const headerRow = aoa[startIndex].slice(0, 7);
       const dataRows = aoa.slice(startIndex + 2, endIndex - 1);
 
       console.log("Header Row:", headerRow);
@@ -170,6 +170,8 @@ const App: React.FC = () => {
     const creditNorm = normalizeRows(credit, "credit");
     const debetNorm = normalizeRows(debet, "debet");
 
+    console.log("Normalized Credit:", creditNorm);
+    console.log("Normalized Debet:", debetNorm);
     const creditKeys = new Set(creditNorm.map(makeKey));
     const debetKeys = new Set(debetNorm.map(makeKey));
 
